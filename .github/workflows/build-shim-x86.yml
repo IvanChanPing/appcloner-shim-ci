@@ -1,0 +1,52 @@
+# FIXEDKEYOK: this workflow builds ONLY a native .so (libappcloner.so), signs NOTHING and
+# produces NO APK/AAB. APK signing with the fixed f7039ebe key happens off-CI (box zip-swap).
+# build-shim-x86 — rebuild JUST the App Cloner JNI shim libappcloner.so (x86_64) from the edited
+# engine.cpp (rxit/rexit diagnostic), via the same NDK CMake the box pipeline uses. The shim is
+# then swapped into build16 off-CI. Inputs (native/, engine/x86_64/, native-generated/) come from
+# the `shim-inputs` release asset.
+name: build-shim-x86
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "release holding shim-inputs.tgz"
+        default: "shim-inputs"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch shim inputs from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          gh release download "${{ inputs.release_tag }}" -R "$GITHUB_REPOSITORY" -p shim-inputs.tgz
+          mkdir -p stage && tar xzf shim-inputs.tgz -C stage
+          ls -la stage stage/native stage/engine/x86_64 stage/native-generated
+      - name: Install NDK 28.2.13676358 + cmake 3.22.1
+        uses: android-actions/setup-android@v3
+      - name: sdkmanager ndk+cmake
+        run: |
+          set -eux
+          yes | sdkmanager --install "ndk;28.2.13676358" "cmake;3.22.1" >/dev/null
+      - name: Configure + build appcloner (x86_64)
+        run: |
+          set -eux
+          SDK="$ANDROID_SDK_ROOT"
+          CMAKE="$SDK/cmake/3.22.1/bin/cmake"; NINJA="$SDK/cmake/3.22.1/bin/ninja"
+          TC="$SDK/ndk/28.2.13676358/build/cmake/android.toolchain.cmake"
+          "$CMAKE" -S stage/native -B build -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-23 \
+            -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/out" \
+            -DRECOVERED_GENERATED="$PWD/stage/native-generated" \
+            -DRECOVERED_ENGINE_DIR="$PWD/stage/engine"
+          "$CMAKE" --build build --target appcloner --verbose
+          ls -la out
+          "$SDK/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D out/libappcloner.so | grep -iE 'rxit|rexit|rea_thr_create'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libappcloner-x86_64
+          path: out/libappcloner.so
+          if-no-files-found: error
