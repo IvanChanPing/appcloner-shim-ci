@@ -24,12 +24,14 @@ jobs:
           gh release download "${{ inputs.release_tag }}" -R "$GITHUB_REPOSITORY" -p shim-inputs.tgz
           mkdir -p stage && tar xzf shim-inputs.tgz -C stage
           ls -la stage stage/native stage/engine/x86_64 stage/native-generated
-      - name: Install NDK 28.2.13676358 + cmake 3.22.1
-        uses: android-actions/setup-android@v3
-      - name: sdkmanager ndk+cmake
+      - name: Install NDK 28.2.13676358 + cmake 3.22.1 (runner's preinstalled SDK)
         run: |
           set -eux
-          yes | sdkmanager --install "ndk;28.2.13676358" "cmake;3.22.1" >/dev/null
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --sdk_root="$SDK" --install "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
       - name: Configure + build appcloner (x86_64)
         run: |
           set -eux
